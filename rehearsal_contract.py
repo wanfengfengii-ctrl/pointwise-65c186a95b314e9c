@@ -40,3 +40,15 @@ def array_value(value, field):
     if type(value) is not list:
         raise invalid(field)
     return value
+
+
+def short_code(value, field):
+    if type(value) is not str or len(value) != 3 or not value.isascii() or not value.isdecimal():
+        raise invalid(field)
+    return value
+
+
+def exact_fields(data, allowed):
+    unexpected = set(data) - set(allowed)
+    if unexpected:
+        raise invalid(next(iter(unexpected)))

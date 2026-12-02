@@ -151,24 +151,27 @@ def workflow(root, feature):
         import_grant(guest, first, 'install-first')
 
     job = issue_args(first, '041', 'print-041')
-    with service(root, 'guest', 'dial-issue') as guest:
-        expect_lost(guest, 'dial-issue', job)
-
     returned_args = dict(grant_id=first['grant_id'], request='return-first')
     if mode == 'code':
+        # 客团断开席端时印 041，印发失答（事务已落库）。
+        with service(root, 'guest', 'dial-issue') as guest:
+            expect_lost(guest, 'dial-issue', job)
         returned_args['code'] = '042'
+
     with service(root, 'guest') as guest:
+        # 交回凭据先到：逐码口径只回 042，整单口径结清全部未印码。
         terminal = guest.call('dial-return', returned_args)
-        original_print = guest.call('dial-issue', job)
+        original_print = guest.call('dial-issue', job, 200 if mode == 'code' else 409)
         guest.call('dial-issue', issue_args(first, '041', 'another-041'), 409)
         guest.call('dial-issue', issue_args(first, '042', 'old-042'), 409)
         guest.call('dial-issue', issue_args(first, '043', 'print-043'), 200 if mode == 'code' else 409)
 
     with service(root, 'monitor') as seat:
         receive(seat, terminal['document'], 'receive-terminal')
-        seat.call('dial-listen', listen_args('041', 'listen-041'), 202)
-        grant(seat, 'resident', ['041'], 'occupied', 409)
         if mode == 'code':
+            # 041 仍属客团且节目未到席：分配在、节目未装，首次返听 202。
+            seat.call('dial-listen', listen_args('041', 'listen-041'), 202)
+            grant(seat, 'resident', ['041'], 'occupied', 409)
             grant(seat, 'resident', ['043'], 'still-with-guest', 409)
         second = grant(seat, 'resident', ['042'] if mode == 'code' else ['042', '043'], 'second-grant')
         assert second['return_mode'] == mode and second['grant_id'] != first['grant_id']
@@ -177,31 +180,53 @@ def workflow(root, feature):
         assert guest.call('dial-return', returned_args) == terminal
         import_grant(guest, first, 'repeat-install-first')
         guest.call('dial-issue', issue_args(first, '042', 'old-042-after-reuse'), 409)
-        assert guest.call('dial-issue', job) == original_print
+        if mode == 'code':
+            assert guest.call('dial-issue', job) == original_print
     with service(root, 'resident') as resident:
         import_grant(resident, second, 'install-second')
-        new_print = resident.call('dial-issue', issue_args(second, '042', 'print-042'))
+        print_job = issue_args(second, '042', 'print-042')
+    if mode == 'grant':
+        # 整单口径下用常驻团 042 的印发失答覆盖失答后凭原号原参复领。
+        with service(root, 'resident', 'dial-issue') as dropped:
+            expect_lost(dropped, 'dial-issue', print_job)
+    with service(root, 'resident') as resident:
+        new_print = resident.call('dial-issue', print_job)
 
     with service(root, 'monitor', 'dial-listen') as seat:
         receive(seat, new_print['document'], 'receive-042')
         receive(seat, terminal['document'], 'replay-old-terminal')
-        receive(seat, original_print['document'], 'receive-041-late')
-        receive(seat, original_print['document'], 'repeat-old-print')
-        expect_lost(seat, 'dial-listen', listen_args('041', 'listen-041'))
+        if mode == 'code':
+            receive(seat, original_print['document'], 'receive-041-late')
+            receive(seat, original_print['document'], 'repeat-old-print')
+        # 成功实听在保存首执后失答：客户端收不到回包，但首执已落库。
+        expect_lost(seat, 'dial-listen', listen_args('042', 'listen-042'))
+        if mode == 'code':
+            expect_lost(seat, 'dial-listen', listen_args('041', 'listen-041'))
 
     with service(root, 'monitor') as seat:
-        old = seat.call('dial-receipt', seat=SEAT, request='listen-041')
-        check_listen(old, listen_args('041', 'listen-041'), first, 'guest', 'a', 90, guest_origin, 1)
         new = seat.call('dial-listen', listen_args('042', 'listen-042'))
-        check_listen(new, listen_args('042', 'listen-042'), second, 'resident', 'a', 70, ordinary_origin, 2)
+        check_listen(new, listen_args('042', 'listen-042'), second, 'resident', 'a', 70,
+                     ordinary_origin, 1)
+        if mode == 'code':
+            # 失答后凭原号原参复领，查执不再出声、不增加实听序。
+            old = seat.call('dial-receipt', seat=SEAT, request='listen-041')
+            check_listen(old, listen_args('041', 'listen-041'), first, 'guest', 'a', 90,
+                         guest_origin, 2)
         seat.call('handover', dict(seat=SEAT, operator='b'))
-        assert seat.call('dial-listen', listen_args('041', 'listen-041')) == old
-        seat.call('dial-listen', listen_args('041', 'listen-041', 2), 409)
-        later = seat.call('dial-listen', listen_args('041', 'after-handover'))
-        check_listen(later, listen_args('041', 'after-handover'), first, 'guest', 'b', 80, guest_origin, 3)
+        if mode == 'code':
+            # 原号原参重投返回同一份首执；改参拒绝；新号才产生下一序。
+            assert seat.call('dial-listen', listen_args('041', 'listen-041')) == old
+            seat.call('dial-listen', listen_args('041', 'listen-041', 2), 409)
+            later = seat.call('dial-listen', listen_args('041', 'after-handover'))
+            check_listen(later, listen_args('041', 'after-handover'), first, 'guest', 'b', 80,
+                         guest_origin, 3)
         assert seat.call('receipt', seat=SEAT, request='ordinary') == original
-    print(json.dumps(dict(return_mode=mode, ordinary=original, original_print_listen=old,
-                          reused_code_listen=new, after_handover=later), ensure_ascii=False))
+    if mode == 'code':
+        print(json.dumps(dict(return_mode=mode, ordinary=original, original_print_listen=old,
+                              reused_code_listen=new, after_handover=later), ensure_ascii=False))
+    else:
+        print(json.dumps(dict(return_mode=mode, ordinary=original, reused_code_listen=new),
+                         ensure_ascii=False))
 
 
 def main():

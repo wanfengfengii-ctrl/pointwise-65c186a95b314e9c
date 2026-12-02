@@ -4,7 +4,7 @@ from capture import contributions, frames, intake, receipts
 from mix import revisions, sequence
 from rehearsal_contract import Problem, label, query_position
 from rehearsal_http import JsonHandler, LocalService, connect, create_schema, run_service
-from release import edition, freeze, program_audio
+from release import dial, edition, freeze, program_audio
 from studio import assignments, microphones, programs, roster
 from studio.bootstrap import initialize_demo
 
@@ -36,6 +36,9 @@ class SourceRequestHandler(JsonHandler):
         ("POST", "/preview"): revisions.preview,
         ("POST", "/freeze"): freeze.freeze,
         ("GET", "/program_audio"): _program_audio,
+        ("POST", "/dial-grant-import"): dial.import_grant,
+        ("POST", "/dial-issue"): dial.issue,
+        ("POST", "/dial-return"): dial.return_code,
     }
 
 
@@ -43,7 +46,7 @@ def serve_source(database, port=0, handler_class=SourceRequestHandler):
     with closing(connect(database)) as db:
         create_schema(db, programs.SCHEMA, roster.SCHEMA, microphones.SCHEMA, assignments.SCHEMA,
                       frames.SCHEMA, contributions.SCHEMA, receipts.SCHEMA,
-                      revisions.SCHEMA, sequence.SCHEMA, edition.SCHEMA)
+                      revisions.SCHEMA, sequence.SCHEMA, edition.SCHEMA, dial.SCHEMA)
         initialize_demo(db)
     return LocalService(database, port, handler_class)
 

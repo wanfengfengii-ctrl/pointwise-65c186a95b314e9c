@@ -1,7 +1,7 @@
 from contextlib import closing
 from dataclasses import asdict
 
-from monitor import install, playback, receipts, seats
+from monitor import dial, install, playback, receipts, seats
 from rehearsal_contract import Problem, label
 from rehearsal_http import JsonHandler, LocalService, connect, create_schema, run_service
 
@@ -21,12 +21,16 @@ class MonitorRequestHandler(JsonHandler):
         ("POST", "/handover"): seats.handover,
         ("POST", "/listen_frame"): playback.listen_frame,
         ("GET", "/receipt"): _receipt,
+        ("POST", "/dial-grants"): dial.create_grants,
+        ("POST", "/dial-import"): dial.import_document,
+        ("POST", "/dial-listen"): dial.listen,
+        ("GET", "/dial-receipt"): dial.read_receipt,
     }
 
 
 def serve_monitor(database, port=0, handler_class=MonitorRequestHandler):
     with closing(connect(database)) as db:
-        create_schema(db, install.SCHEMA, seats.SCHEMA, receipts.SCHEMA)
+        create_schema(db, install.SCHEMA, seats.SCHEMA, receipts.SCHEMA, dial.SCHEMA)
     return LocalService(database, port, handler_class)
 
 
